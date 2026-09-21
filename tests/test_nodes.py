@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
+
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -28,6 +30,7 @@ comfy.model_management = model_management
 sys.modules.setdefault("comfy", comfy)
 sys.modules.setdefault("comfy.model_management", model_management)
 
+import comfyui_llama_server.nodes as nodes_module
 from comfyui_llama_server.nodes import (
     LlamaServerGenerate,
     LlamaServerLoader,
@@ -277,6 +280,73 @@ class NodeTests(unittest.TestCase):
         self.assertEqual(optional["media"][0], "LLAMASERVE_MEDIA")
         self.assertIn("media", parameters)
         self.assertIn("media_root", parameters)
+
+    def test_generate_exposes_optional_image_batch_input(self):
+        optional = LlamaServerGenerate.INPUT_TYPES()["optional"]
+
+        self.assertEqual(optional["images"][0], "IMAGE")
+
+    def test_generate_materializes_image_batch_in_order_and_cleans_it(self):
+        class CapturingService:
+            request = None
+            materialized_paths = ()
+
+            def generate(self, _config, request, **_kwargs):
+                self.request = request
+                blocks = request["messages"][-1]["content"]
+                image_blocks = [block for block in blocks if block["type"] == "image_url"]
+                relative_paths = [
+                    block["image_url"]["url"].removeprefix("file://")
+                    for block in image_blocks
+                ]
+                self.materialized_paths = tuple(root / relative for relative in relative_paths)
+                self.assert_materialized_images()
+                return types.SimpleNamespace(
+                    text="described",
+                    tokens_per_second=12.5,
+                    prompt_tokens_per_second=25.0,
+                    raw_timings={"predicted_per_second": 12.5},
+                )
+
+            def assert_materialized_images(self):
+                if [path.name for path in self.materialized_paths] != [
+                    "image_0.png",
+                    "image_1.png",
+                ]:
+                    raise AssertionError(self.materialized_paths)
+                if not all(path.is_file() for path in self.materialized_paths):
+                    raise AssertionError("image batch was not materialized before generation")
+
+        images = np.stack(
+            [
+                np.zeros((4, 6, 3), dtype=np.float32),
+                np.ones((4, 6, 3), dtype=np.float32),
+            ]
+        )
+        service = CapturingService()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            config = types.SimpleNamespace(media_root=root)
+            with patch.object(nodes_module, "_service", service):
+                text, _performance = LlamaServerGenerate().generate(
+                    server_config=config,
+                    system_prompt="",
+                    user_prompt="Describe these images in order.",
+                    max_tokens=128,
+                    temperature=0.2,
+                    top_k=20,
+                    top_p=0.9,
+                    min_p=0.05,
+                    repeat_penalty=1.05,
+                    seed=0,
+                    reasoning="off",
+                    stop_server_after_generate=False,
+                    images=images,
+                )
+
+            self.assertEqual(text, "described")
+            self.assertTrue(service.materialized_paths)
+            self.assertTrue(all(not path.exists() for path in service.materialized_paths))
 
 
 if __name__ == "__main__":

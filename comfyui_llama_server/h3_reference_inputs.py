@@ -204,6 +204,32 @@ def _save_image(value, path: Path) -> None:
     Image.fromarray(_tensor_to_uint8(value)).save(path, format="PNG")
 
 
+@contextmanager
+def materialize_image_batch(images, media_root: Path):
+    shape = tuple(getattr(images, "shape", ()))
+    if len(shape) == 3:
+        batch = (images,)
+    elif len(shape) == 4 and shape[0] > 0:
+        batch = tuple(images[index : index + 1] for index in range(shape[0]))
+    else:
+        raise ValueError(
+            f"Expected IMAGE batch [B,H,W,C] or [H,W,C], got {shape or type(images).__name__}"
+        )
+
+    references = OfficialReferences(
+        ref_images={index: image for index, image in enumerate(batch)},
+        ref_videos={},
+        ref_video_audios={},
+        ref_audios={},
+        ordered=tuple(
+            ReferenceSlot(f"image_{index}", "image", image)
+            for index, image in enumerate(batch)
+        ),
+    )
+    with materialize_reference_media(references, media_root) as media:
+        yield media
+
+
 def _save_video(value, path: Path, work_dir: Path) -> None:
     tensor = value.detach().cpu() if hasattr(value, "detach") else value
     frames = np.asarray(tensor)

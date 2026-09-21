@@ -25,7 +25,7 @@ git clone https://github.com/DocWorkBox/LlamaServe-Doc.git
 - **LlamaServe-Doc Loader**：选择 `models/LLM` 中的主 GGUF 与 `mmproj`，设置上下文、GPU 层数、Flash Attention、KV Cache 和后端。`backend=auto` 会根据 Windows、Linux 或 macOS 自动选择运行时。llama-server 端口在运行时自动选择并复用，本地媒体白名单自动使用 ComfyUI 临时目录，两者都不需要手工填写。
 - **LlamaServe-Doc H3 Omni Generate**：推荐的合并节点。内置 Lightx2v 五种模式预设、官方动态参考输入、llama-server 生成，并输出 Director `groups`。
 - **LlamaServe-Doc H3 Omni Preset**：旧版拆分式预设节点，为已有工作流继续保留。
-- **LlamaServe-Doc Generate**：发送 llama.cpp OpenAI 兼容的流式请求，输出文本和性能 JSON。
+- **LlamaServe-Doc Generate**：发送 llama.cpp OpenAI 兼容的流式请求，输出文本和性能 JSON；可选 `images` 输入可直接接收单张图片或 ComfyUI `IMAGE` 批次，并按批次顺序发送给多模态模型。
 - `stop_server_after_generate=false`：默认保留服务器，连续执行时无需重新加载模型，速度最快。
 - `stop_server_after_generate=true`：生成结束或报错后停止本节点创建的服务器并释放显存。
 - `idle_timeout_minutes=5`：保留服务器时，空闲达到指定分钟数后自动停止并释放显存；设为 `0` 可禁用。
@@ -45,6 +45,8 @@ git clone https://github.com/DocWorkBox/LlamaServe-Doc.git
 | reasoning | off |
 
 `gpu_layers=-1` 表示让 llama.cpp 自动决定。显存不足时先降低 GPU 层数；有余量时再逐步提高。
+
+通用 `LlamaServe-Doc Generate` 的 `images` 是可选输入。连接图片时，Loader 必须同时选择与主 GGUF 匹配的 `mmproj`。`IMAGE [B,H,W,C]` 批次会拆成多张图片并按批次索引依次写入同一条用户消息；临时 PNG 在生成成功或报错后都会自动清理。不连接时仍按原来的纯文本流程执行。
 
 ## Qwen2.5-Omni H3 多模态用法
 

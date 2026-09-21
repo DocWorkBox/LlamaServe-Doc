@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from .config import ServerConfig
 from .h3_omni import RATIOS, TASKS, build_h3_omni_preset
 from .h3_reference_inputs import (
     collect_official_references,
+    materialize_image_batch,
     materialize_reference_media,
     pack_director_group,
     select_official_references,
@@ -549,6 +551,7 @@ class LlamaServerGenerate:
                 ),
             },
             "optional": {
+                "images": ("IMAGE",),
                 "media": ("LLAMASERVE_MEDIA",),
             },
         }
@@ -580,28 +583,37 @@ class LlamaServerGenerate:
         stop_server_after_generate,
         idle_timeout_minutes=5,
         media=None,
+        images=None,
     ):
-        request = build_chat_request(
-            system_prompt,
-            user_prompt,
-            max_tokens,
-            temperature,
-            top_k,
-            top_p,
-            min_p,
-            repeat_penalty,
-            seed,
-            reasoning,
-            media=media,
-            media_root=getattr(server_config, "media_root", None),
+        media_root = getattr(server_config, "media_root", None)
+        image_context = (
+            materialize_image_batch(images, media_root)
+            if images is not None
+            else nullcontext(())
         )
-        result = _service.generate(
-            server_config,
-            request,
-            stop_after_generate=stop_server_after_generate,
-            interrupt_check=throw_exception_if_processing_interrupted,
-            idle_timeout_seconds=max(0, idle_timeout_minutes) * 60,
-        )
+        with image_context as image_media:
+            combined_media = tuple(image_media) + tuple(media or ())
+            request = build_chat_request(
+                system_prompt,
+                user_prompt,
+                max_tokens,
+                temperature,
+                top_k,
+                top_p,
+                min_p,
+                repeat_penalty,
+                seed,
+                reasoning,
+                media=combined_media or None,
+                media_root=media_root,
+            )
+            result = _service.generate(
+                server_config,
+                request,
+                stop_after_generate=stop_server_after_generate,
+                interrupt_check=throw_exception_if_processing_interrupted,
+                idle_timeout_seconds=max(0, idle_timeout_minutes) * 60,
+            )
         stats = {
             "tokens_per_second": result.tokens_per_second,
             "prompt_tokens_per_second": result.prompt_tokens_per_second,
